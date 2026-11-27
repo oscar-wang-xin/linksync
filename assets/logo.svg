@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">LinkSync</title>
+  <rect width="512" height="512" rx="112" fill="#0E1113"/>
+  <path transform="translate(40 164) scale(8)" d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" fill="#3DDC97"/>
+  <path transform="translate(280 164) scale(8)" d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M226 256H272" stroke="#3DDC97" stroke-width="22" stroke-linecap="round"/>
+  <polygon points="262,228 292,256 262,284" fill="#3DDC97"/>
+</svg>

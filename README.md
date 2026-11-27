@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" width="132" alt="LinkSync">
+</p>
+
 [English](README.md) · [简体中文](README.zh-CN.md)
 
 # LinkSync
