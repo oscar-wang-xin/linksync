@@ -170,7 +170,7 @@ LinkSync 的设计围绕几条硬性规则：
 
 每次运行都会往 `LinkSync.ps1` 同目录的 `link_log.txt` 追加记录（首次运行即创建，跑 `-Help` 也会创建）。单文件达到 10 MB 自动滚动为 `link_log.old.txt`——只留一份备份，下次滚动时覆盖。加 `-NoColor` 可以让控制台输出适合管道重定向。
 
-两个日志文件都已加入 `.gitignore`。
+日志里会有本机绝对路径，已由 `.gitignore` 覆盖（`link_log*.txt`、`*.log`），不要提交、也不要随发布包分发。不确定时用 `git status --ignored` 检查。
 
 ## 已知限制
 

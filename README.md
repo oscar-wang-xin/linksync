@@ -170,7 +170,7 @@ Still, junctions are real filesystem objects: a backup or sync tool that follows
 
 Every run appends to `link_log.txt` next to `LinkSync.ps1` (created on first run, including `-Help`). At 10 MB it rolls over to `link_log.old.txt` — one backup, overwritten on the next roll. `-NoColor` keeps the console copy clean and pipe-friendly.
 
-Both log files are in `.gitignore`.
+Logs contain absolute paths from your machine. They are covered by `.gitignore` (`link_log*.txt`, `*.log`) and must never be committed or shipped — check `git status --ignored` if you are unsure.
 
 ## Limitations
 

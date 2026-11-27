@@ -1,3 +1,6 @@
-# LinkSync runtime logs
+# LinkSync runtime logs — they contain absolute local paths.
+# Keep them out of the repository and out of any published copy.
 link_log.txt
 link_log.old.txt
+link_log*.txt
+*.log
