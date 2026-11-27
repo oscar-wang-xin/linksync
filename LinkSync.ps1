@@ -24,8 +24,9 @@ param(
 )
 
 # 脚本基础信息
-$script:ScriptVersion = "1.0.7"
+$script:ScriptVersion = "1.0.8"
 $script:ScriptDir     = Split-Path -Parent $MyInvocation.MyCommand.Definition
+$script:HadError      = $false
 
 # ===================== 配置区：可自行修改 =====================
 $script:LOG_FILE_NAME = "link_log.txt"
@@ -119,6 +120,49 @@ function Test-IsAdmin {
     return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# 归一化为带结尾分隔符的绝对路径（用于比较嵌套关系）
+function Get-NormalizedDirPath {
+    param([string]$Path)
+    $p = [System.IO.Path]::GetFullPath($Path)
+    $sep = [System.IO.Path]::DirectorySeparatorChar.ToString()
+    if (-not $p.EndsWith($sep)) { $p += $sep }
+    return $p
+}
+
+# 判断两个路径是否相同或互相嵌套：Src/Dst 套娃会造出指向自身的链接环
+function Test-PathsOverlap {
+    param([string]$A, [string]$B)
+    $a = Get-NormalizedDirPath $A
+    $b = Get-NormalizedDirPath $B
+    $cmp = [System.StringComparison]::OrdinalIgnoreCase
+    return ($a.Equals($b, $cmp) -or $a.StartsWith($b, $cmp) -or $b.StartsWith($a, $cmp))
+}
+
+# 收尾提示：预览模式下不谎报"已完成"
+function Write-Completion {
+    param([string]$What)
+    if ($script:WhatIf) {
+        Write-Log "===== 预览结束：${What}未执行 =====" -FgColor $script:COLOR_PREVIEW -SkipLog
+    }
+    else {
+        Write-Log "===== ${What}完成 =====" -FgColor $script:COLOR_NORMAL
+    }
+}
+
+# 删除 Junction / 目录符号链接：只删链接本身，绝不递归、绝不触碰目标内容
+function Remove-LinkEntry {
+    param([string]$Path)
+    try {
+        [System.IO.Directory]::Delete($Path, $false)
+        return $true
+    }
+    catch {
+        Write-Log "DEL_FAIL : $Path 删除失败：$_" -FgColor $script:COLOR_ERROR
+        $script:HadError = $true
+        return $false
+    }
+}
+
 # 输出帮助文本
 function Show-HelpText {
     $lines = @()
@@ -161,6 +205,8 @@ function Show-HelpText {
     $lines += '  2. SyncBack 移动目录遇同名冲突自动跳过，不会覆盖源数据'
     $lines += '  3. 仅遍历一级目录，不会递归操作子目录'
     $lines += '  4. 日志文件 link_log.txt 生成在脚本所在目录，单文件最大 10MB，超出自动滚动备份'
+    $lines += '  5. -Src 与 -Dst 不能相同或互相嵌套，避免创建指向自身的链接环'
+    $lines += '  6. 仅识别 Junction；目录符号链接不归本工具管理，不会被删除或搬动'
     Write-Host ($lines -join "`n")
 }
 
@@ -200,6 +246,12 @@ if ([string]::IsNullOrWhiteSpace($Dst)) {
 }
 if (-not $pathValid) {
     Show-HelpText
+    exit 1
+}
+
+# 源与目标不得相同或互相嵌套：否则会把目录链接成自己的子目录，形成无限递归
+if (($Action -eq "create" -or $Action -eq "sync") -and (Test-PathsOverlap $Src $Dst)) {
+    Write-Log "ERROR: -Src 与 -Dst 不能相同或互相嵌套：$Src / $Dst" -FgColor $script:COLOR_ERROR
     exit 1
 }
 
@@ -244,6 +296,7 @@ switch ($Action) {
                     cmd /c mklink /J "`"$linkPath`"" "`"$($dir.FullName)`""
                     if ($LASTEXITCODE -ne 0) {
                         Write-Log "CREATE_FAIL : $linkPath -> $($dir.FullName) (退出码 $LASTEXITCODE)" -FgColor $script:COLOR_ERROR
+                        $script:HadError = $true
                     }
                     else {
                         Write-Log "CREATE : $linkPath -> $($dir.FullName)" -FgColor $script:COLOR_SUCCESS
@@ -254,24 +307,35 @@ switch ($Action) {
                 Write-Log "SKIP : $linkPath 已存在" -FgColor $script:COLOR_SKIP
             }
         }
-        Write-Log "===== 创建任务完成 =====" -FgColor $script:COLOR_NORMAL
+        Write-Completion "创建任务"
     }
 
     "clean" {
-        Write-Log "===== 开始清理失效 Junction（仅第一层） =====" -FgColor $script:COLOR_NORMAL
+        if ($WhatIf) {
+            Write-Log "===== [预览模式] 将要清理失效 Junction（仅第一层） =====" -FgColor $script:COLOR_PREVIEW -SkipLog
+        }
+        else {
+            Write-Log "===== 开始清理失效 Junction（仅第一层） =====" -FgColor $script:COLOR_NORMAL
+        }
         foreach ($item in @(Get-ChildItem -LiteralPath $Dst)) {
             $target = Get-JunctionTarget $item.FullName
             if ($null -ne $target) {
                 if (-not (Test-Path -LiteralPath $target)) {
-                    Remove-Item -LiteralPath $item.FullName -Recurse -Force
-                    Write-Log "DEL_BROKEN : $($item.FullName) -> $target" -FgColor $script:COLOR_DELETE
+                    if ($WhatIf) {
+                        Write-Log "PREVIEW_DEL_BROKEN : $($item.FullName) -> $target" -FgColor $script:COLOR_PREVIEW -SkipLog
+                    }
+                    else {
+                        if (Remove-LinkEntry $item.FullName) {
+                            Write-Log "DEL_BROKEN : $($item.FullName) -> $target" -FgColor $script:COLOR_DELETE
+                        }
+                    }
                 }
                 else {
                     Write-Log "OK : $($item.FullName) -> $target" -FgColor $script:COLOR_GOOD
                 }
             }
         }
-        Write-Log "===== 清理任务完成 =====" -FgColor $script:COLOR_NORMAL
+        Write-Completion "清理任务"
     }
 
     "list" {
@@ -288,7 +352,12 @@ switch ($Action) {
             }
             else {
                 if ($item -is [System.IO.DirectoryInfo]) {
-                    Write-Log "LIST_DIR : $($item.FullName) [真实目录]" -FgColor $script:COLOR_DIR
+                    if ($item.LinkType) {
+                        Write-Log "LIST_SYMLINK : $($item.FullName) -> $($item.Target) [目录符号链接，不归本工具管理]" -FgColor $script:COLOR_SKIP
+                    }
+                    else {
+                        Write-Log "LIST_DIR : $($item.FullName) [真实目录]" -FgColor $script:COLOR_DIR
+                    }
                 }
                 else {
                     Write-Log "LIST_FILE : $($item.FullName) [普通文件]" -FgColor $script:COLOR_NORMAL
@@ -312,12 +381,13 @@ switch ($Action) {
                     Write-Log "PREVIEW_DEL : $($item.FullName) -> $target" -FgColor $script:COLOR_PREVIEW -SkipLog
                 }
                 else {
-                    Remove-Item -LiteralPath $item.FullName -Recurse -Force
-                    Write-Log "DEL_ALL : $($item.FullName) -> $target" -FgColor $script:COLOR_DELETE
+                    if (Remove-LinkEntry $item.FullName) {
+                        Write-Log "DEL_ALL : $($item.FullName) -> $target" -FgColor $script:COLOR_DELETE
+                    }
                 }
             }
         }
-        Write-Log "===== 清空任务完成 =====" -FgColor $script:COLOR_NORMAL
+        Write-Completion "清空任务"
     }
 
     "sync" {
@@ -337,8 +407,12 @@ switch ($Action) {
             Write-Log "----- SyncBack 启用：回移目标真实目录到源 -----" -FgColor $script:COLOR_MOVE -SkipLog:$WhatIf
             foreach ($dstItem in @(Get-ChildItem -LiteralPath $Dst)) {
                 if ($dstItem -isnot [System.IO.DirectoryInfo]) { continue }
-                # 是 Junction 链接则跳过，只处理真实目录
-                if ($null -ne (Get-JunctionTarget $dstItem.FullName)) { continue }
+                # Junction 由本工具管理，跳过；其它链接（目录符号链接）不搬动
+                if ($dstItem.LinkType -eq 'Junction') { continue }
+                if ($dstItem.LinkType) {
+                    Write-Log "SYNCBACK_SKIP_LINK : 非 Junction 链接，跳过：$($dstItem.FullName) [$($dstItem.LinkType)]" -FgColor $script:COLOR_SKIP -SkipLog:$WhatIf
+                    continue
+                }
 
                 $name = $dstItem.Name
                 $dstFull = $dstItem.FullName
@@ -366,6 +440,7 @@ switch ($Action) {
                         cmd /c mklink /J "`"$dstFull`"" "`"$srcFull`""
                         if ($LASTEXITCODE -ne 0) {
                             Write-Log "SYNCBACK_LINK_FAIL : $dstFull -> $srcFull (退出码 $LASTEXITCODE)" -FgColor $script:COLOR_ERROR
+                            $script:HadError = $true
                         }
                         else {
                             Write-Log "SYNCBACK_LINK : $dstFull -> $srcFull" -FgColor $script:COLOR_SUCCESS
@@ -373,6 +448,7 @@ switch ($Action) {
                     }
                     catch {
                         Write-Log "SYNCBACK_FAIL : $dstFull 操作失败：$_" -FgColor $script:COLOR_ERROR
+                        $script:HadError = $true
                     }
                 }
             }
@@ -416,6 +492,7 @@ switch ($Action) {
                     cmd /c mklink /J "`"$linkPath`"" "`"$($dir.FullName)`""
                     if ($LASTEXITCODE -ne 0) {
                         Write-Log "SYNC_ADD_FAIL : $linkPath -> $($dir.FullName) (退出码 $LASTEXITCODE)" -FgColor $script:COLOR_ERROR
+                        $script:HadError = $true
                     }
                     else {
                         Write-Log "SYNC_ADD : $linkPath -> $($dir.FullName)" -FgColor $script:COLOR_SUCCESS
@@ -433,18 +510,21 @@ switch ($Action) {
             if ($null -ne $target) {
                 if ($item.Name.ToLowerInvariant() -notin $srcNamesLower) {
                     if ($WhatIf) {
-                        Write-Log "SYNC_PREVIEW_DEL : $($item.FullName) -> $target (源已不存在)" -FgColor $script:COLOR_PREVIEW -SkipLog
+                        Write-Log "SYNC_PREVIEW_DEL : $($item.FullName) -> $target (源中无同名目录)" -FgColor $script:COLOR_PREVIEW -SkipLog
                     }
                     else {
-                        Remove-Item -LiteralPath $item.FullName -Recurse -Force
-                        Write-Log "SYNC_DEL : $($item.FullName) -> $target (源已不存在)" -FgColor $script:COLOR_DELETE
+                        if (Remove-LinkEntry $item.FullName) {
+                            Write-Log "SYNC_DEL : $($item.FullName) -> $target (源中无同名目录)" -FgColor $script:COLOR_DELETE
+                        }
                     }
                 }
             }
         }
 
-        Write-Log "===== 同步任务完成 =====" -FgColor $script:COLOR_NORMAL
+        Write-Completion "同步任务"
     }
 }
 
+# 有链接创建/删除失败时返回非 0，方便脚本与 CI 判断
+if ($script:HadError) { exit 1 }
 exit 0

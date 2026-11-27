@@ -41,7 +41,7 @@ A junction is a filesystem-level redirect: every program that opens the path get
 ```
 linksync/
 ├─ LinkSync.bat    # double-click launcher; forwards all arguments to the script
-├─ LinkSync.ps1    # the tool itself (v1.0.7)
+├─ LinkSync.ps1    # the tool itself (v1.0.8)
 ├─ README.md       # this file
 ├─ README.zh-CN.md # 简体中文说明
 └─ LICENSE         # MIT
@@ -74,7 +74,7 @@ From PowerShell directly:
 | Action   | What it does                                                                                                                                                        |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `create` | For every first-level subfolder of `-Src`, create a junction with the same name in `-Dst`. Anything already present in `-Dst` is skipped.                            |
-| `sync`   | Reconcile both directions: new source folders get links; links whose source no longer exists are removed. With `-SyncBack`, real folders found in `-Dst` are moved into `-Src` and replaced by a junction. |
+| `sync`   | Reconcile both directions: new source folders get links; any junction whose name has no counterpart in `-Src` is removed — the target is treated as a mirror. With `-SyncBack`, real folders found in `-Dst` are moved into `-Src` and replaced by a junction. |
 | `clean`  | Remove only *broken* junctions (the link exists, its target is gone). Healthy links and real folders are untouched.                                                  |
 | `prune`  | Remove **all** junctions in `-Dst`. Real folders and files stay.                                                                                                     |
 | `list`   | Report every first-level entry in `-Dst`: healthy link, broken link, real folder, or plain file. Read-only.                                                          |
@@ -85,7 +85,7 @@ From PowerShell directly:
 | ------------------- | ----------------- | ------------------------------------------------------------------------------------------------------- |
 | `-Src <path>`       | `create`, `sync`  | Source library. Its first-level subfolders become the links.                                            |
 | `-Dst <path>`       | all               | Target directory. Created automatically for `create` / `sync` if missing.                               |
-| `-WhatIf`           | all               | Preview: print what would happen, change nothing, write nothing to the log. **Run this first.**         |
+| `-WhatIf`           | all               | Preview: print what would happen, change nothing. **Run this first.**                                   |
 | `-SyncBack`         | `sync`            | Move same-named *real* folders from `-Dst` into `-Src`, then link them back in place. Conflicts are skipped, never overwritten. |
 | `-AllowCrossDrive`  | `sync` + SyncBack | Allow that move across volumes. Off by default because a cross-drive "move" is really copy + delete.    |
 | `-Strict`           | `sync`            | After SyncBack, fail with exit code 1 if `-Dst` still contains a real folder that has no counterpart in `-Src`. |
@@ -150,8 +150,8 @@ All junctions go away; every real folder and file in the target stays. Your libr
 - Names are compared case-insensitively, matching Windows semantics.
 - `-Dst` is created automatically for `create` and `sync`; for the other actions it must already exist.
 - If you are not running elevated, LinkSync prints a warning before creating links. Junctions normally do not require elevation; the warning is there for locked-down machines.
-- `-WhatIf` performs no filesystem writes, and preview lines are not written to the log.
-- Exit code is `0` on success and non-zero on parameter errors or a failed `-Strict` check, so it composes in scripts and CI.
+- `-WhatIf` performs no filesystem writes.
+- Exit code is `0` on success and non-zero on parameter errors, a failed link operation, or a failed `-Strict` check, so it composes in scripts and CI.
 
 ## Safety model
 
@@ -162,14 +162,23 @@ LinkSync is built around a few hard rules:
 3. **Cross-drive moves are blocked** unless you explicitly pass `-AllowCrossDrive` — because on Windows that is a copy + delete, and it deserves a deliberate decision.
 4. **`-WhatIf` first.** Preview mode prints exactly what would be created, moved or deleted.
 5. **Non-recursive by design**, so a mistake can only ever affect the first level of a directory.
+6. **Source and target must not overlap.** `create` and `sync` refuse to run when one directory contains the other — that would link a folder into its own subtree and create an endless loop.
 
 Still, junctions are real filesystem objects: a backup or sync tool that follows them will copy the same bytes twice. See below.
 
 ## Logs
 
-Every run appends to `link_log.txt` next to `LinkSync.ps1` (created on first run, including `-Help`). At 10 MB it rolls over to `link_log.old.txt` — one backup, overwritten on the next roll. Preview lines are not logged, and `-NoColor` keeps the console copy clean.
+Every run appends to `link_log.txt` next to `LinkSync.ps1` (created on first run, including `-Help`). At 10 MB it rolls over to `link_log.old.txt` — one backup, overwritten on the next roll. `-NoColor` keeps the console copy clean and pipe-friendly.
 
 Both log files are in `.gitignore`.
+
+## Limitations
+
+- **Junctions only.** A directory *symlink* in the target is not managed: `list` shows it as `LIST_SYMLINK`, and `create` / `sync` / `clean` / `prune` will not create, move or delete it. Mixing the two kinds of link in one folder is not recommended.
+- **One library per target.** `sync` removes any junction whose name has no counterpart in the current `-Src`, even one that points somewhere else. Point one source library at one target folder.
+- **Local NTFS only.** Junction targets must be on a local NTFS volume; network shares and FAT/exFAT are not supported.
+- **First level, visible entries.** Only top-level subfolders are considered, and `Get-ChildItem` semantics apply — hidden/system entries are skipped unless they are made visible.
+- **Path length.** Paths beyond the classic 260-character limit may fail at `mklink`; there is no long-path workaround.
 
 ## Troubleshooting
 
